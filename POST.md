@@ -1,8 +1,12 @@
-# Qwen4-35B-A3B Q4_K_M on an 8 GB RTX 3070: 49–57 tok/s in OpenCode and 60.6 tok/s decoding at 126K input
+# Qwen4-35B-A3B Q4_K_M on an 8 GB RTX 3070: 49–57 tok/s in OpenCode and 60.6 tok/s with 126K input tokens
 
-I use [OpenCode](https://opencode.ai/) as my coding harness and run Qwen4 locally through llama.cpp as a Windows service. OpenCode sends the task to Qwen4, runs tools to read files, apply edits or run tests, then feeds the results back to the model. I'm seeing **49–57 tok/s** while Qwen4 generates responses. That's my day-to-day observation; a full coding task also takes time to process input and run tools.
+[OpenCode](https://opencode.ai/) is my coding harness of choice right now. It sends coding tasks to a large language model (LLM), uses tools to read files, apply edits, or run tests, and feeds the results back to the model. One thing I love about OpenCode is that I can swap in almost any LLM and keep the same MCP tools, skills, and permissions for CLI commands. [Here's my config](https://raw.githubusercontent.com/cole-maxwell1/dotfiles/refs/heads/main/.config/opencode/opencode.jsonc).
 
-If you want to try it, the [OpenCode provider example](https://github.com/cole-maxwell1/qwen4-8gb-llamacpp#using-qwen4-with-opencode) points to the launcher's OpenAI-compatible endpoint at `http://127.0.0.1:18080/v1`. Pick `local/qwen4-35b-a3b` in `/models`. The 128K window leaves room for code, conversation history and test output.
+Lately, I've been running Qwen4 locally. I compiled [llama.cpp](https://github.com/ggml-org/llama.cpp) for Windows and set up the server as a Windows service. That's the real “open AI” in my book. With the context window set to 128K, I'm seeing **49–57 tok/s** while Qwen4 generates responses in OpenCode. I'm impressed that an 8 GB card can do that!
+
+For my everyday coding tasks, I've found `Qwen4-35B-A3B` comparable to frontier models like GPT-5.6 Sol and GPT-6 Astra. Where I still run into trouble is on complex tasks that span many large files. The 128K window I've configured can fill up quickly. Even so, this feels like a major leap forward for those of us who self-host LLMs.
+
+If you want to try it, the [OpenCode provider example](https://github.com/cole-maxwell1/qwen4-8gb-llamacpp#using-qwen4-with-opencode) points to the launcher's OpenAI-compatible endpoint at `http://127.0.0.1:18080/v1`. Pick `local/qwen4-35b-a3b` in `/models`.
 
 **My setup**
 
@@ -18,7 +22,7 @@ If you want to try it, the [OpenCode provider example](https://github.com/cole-m
 
 **Scripted benchmarks**
 
-I also tested llama.cpp directly. I got **56.29 tok/s** across four prompts, then **54.48 tok/s** when I repeated the short suite the next day. The Python prompt (an LRU cache with a TTL and tests) ran at 54.75 tok/s in the first run.
+I also tested llama.cpp directly. I averaged **56.29 tok/s** across four prompts, then **54.48 tok/s** when I repeated the short suite the next day. One prompt asked Qwen4 to implement a least recently used (LRU) cache in Python with a configurable time to live (TTL) and tests. On the first run, Qwen4 generated that response at 54.75 tok/s.
 
 The part that surprised me was how well generation held up when I filled most of the 128K window. I fed it progressively longer chunks of the llama.cpp docs and asked it to write an API guide. Each step generated 256 tokens.
 
@@ -29,11 +33,19 @@ The part that surprised me was how well generation held up when I filled most of
 | 98,363 | 65,079 | 56.66 tok/s |
 | 126,059 | 97,847 | 60.59 tok/s |
 
-**How long did the last request actually take?** 77.4 seconds. It spent 73.1 seconds processing 28,212 new input tokens and 4.21 seconds generating the answer. That's a warm-prefix test. On a separate uncached 4,209-token prompt I saw 372.6 tok/s prefill.
+**How long did the last request actually take?** 77.4 seconds. The server reused 97,847 tokens from the previous request, spent 73.1 seconds processing 28,212 new input tokens, and generated the answer in 4.21 seconds. On a separate 4,209-token prompt with no cached input, the server processed 372.6 input tokens per second.
 
 **How a 33.60 GiB model runs on an 8 GiB GPU**
 
-Qwen4 only uses a subset of its experts for each token. I keep the full set in system RAM and cache the frequently used ones on the GPU. The server reported a 66% expert cache hit rate on small batches. The main model also accepted about 70% of the tokens proposed by its built-in draft predictor across the four short prompts.
+**Qwen4 picks which experts to use. llama.cpp picks which ones to keep on the GPU.**
+
+An expert is a small neural network inside a mixture-of-experts (MoE) layer. For each token, a learned router in each of Qwen4's 40 layers scores that layer's 256 experts based on the token and its context. It selects the top eight. A separate [shared expert](https://github.com/ggml-org/llama.cpp/blob/cbb75a96b7249f211300db455ea02178a7859c14/src/models/qwen4exp.cpp#L1524-L1559) also runs for every token.
+
+My setup keeps the routed experts in system RAM and reserves 2,304 MiB of VRAM for copies of their weights. As Qwen4 generates text, [llama.cpp tracks how often and how recently each expert was used](https://github.com/ggml-org/llama.cpp/blob/cbb75a96b7249f211300db455ea02178a7859c14/src/llama-moe-cache.cpp#L48-L55). For example, if the router keeps picking the same expert, it's more likely to stay on the GPU. If the router stops picking it, those earlier uses gradually count for less, making it easier to replace.
+
+What if Qwen4 picks an expert that isn't cached? It still runs. Once the cache is full, my settings have the CPU handle about 85% of those misses. llama.cpp [prioritizes experts with higher recent usage](https://github.com/ggml-org/llama.cpp/blob/cbb75a96b7249f211300db455ea02178a7859c14/src/llama-moe-cache.cpp#L275-L296) for upload to the GPU. With the standard model, I saw a **66.18% expert cache hit rate** for batches of eight tokens or fewer.
+
+Separately, Qwen4's built-in multi-token prediction (MTP) head proposes an extra token for the main model to verify. Across the four short prompts, the model accepted 418 of 599 proposals (about 70%).
 
 | llama.cpp flags | What they do |
 |---|---|
@@ -45,12 +57,12 @@ Qwen4 only uses a subset of its experts for each token. I keep the full set in s
 | `-fa on -ctk q8_0 -ctv q8_0` | Use Flash Attention and store the keys and values for previous tokens at 8-bit precision to save VRAM. |
 | `-t 5 -tb 4` | Use five CPU threads for generation and four for processing prompts. |
 | `-b 2048 -ub 512` | Batch up to 2,048 tokens, processing at most 512 at once to limit peak memory. |
-| `--load-mode mmap --lazy-mode auto` | Map the GGUF from SSD and read rows from large embedding tables as needed. |
+| `--load-mode mmap --lazy-mode auto` | Map the GGUF file from the SSD and read rows from large embedding tables as needed. |
 
-The [full settings guide](https://github.com/cole-maxwell1/qwen4-8gb-llamacpp#llamacpp-settings-explained) also covers prompt caching, vision, chat templates and the server launcher.
+The [full settings guide](https://github.com/cole-maxwell1/qwen4-8gb-llamacpp#llamacpp-settings-explained) also covers prompt caching, vision, chat templates, and the server launcher.
 
-**If you're close to the VRAM limit**, try `--moe-cache-mib 1408`. In a separate test with the Huihui Q4_K_M, going from 1,408 to 2,304 MiB took decode from 49.28 to 56.05 tok/s, but sampled VRAM use went from 7,301 to 7,961 MiB. That's a tight fit if you also use the card for your display.
+**If you're close to the VRAM limit**, try `--moe-cache-mib 1408`. In a separate test with Huihui Q4_K_M, increasing the cache from 1,408 to 2,304 MiB raised generation speed from 49.28 to 56.05 tok/s, but peak sampled VRAM use rose from 7,301 to 7,961 MiB. That's a tight fit if you also use the card for your display.
 
-I put the [full preset, exact model hashes, benchmark script and raw timings on GitHub](https://github.com/cole-maxwell1/qwen4-8gb-llamacpp). There's also a Windows vs. WSL2 comparison. These are single-stream throughput measurements, with one run per depth. I didn't score the generated code.
+I put the [full preset, exact model hashes, benchmark script, and raw timings on GitHub](https://github.com/cole-maxwell1/qwen4-8gb-llamacpp). There's also a Windows vs. WSL2 comparison. I tested one request at a time, with one run per context depth. I didn't score the generated code.
 
-Anyone else running this on an 8 GB card with DDR4? I'd be interested in your CPU, RAM speed, expert cache size and MTP acceptance, especially if you've tried the same prompts.
+Anyone else running this on an 8 GB card with DDR4? I'd be interested in your CPU, RAM speed, expert cache size, and MTP acceptance rate, especially if you've tried the same prompts.
