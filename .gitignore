@@ -1,0 +1,8 @@
+/models/
+/llama.cpp/
+/build/
+/runs/
+*.gguf
+*.log
+.env
+__pycache__/
