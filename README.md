@@ -2,7 +2,7 @@
 
 I see **49–57 tokens/s** while Qwen4 generates responses in [OpenCode](#using-qwen4-with-opencode). In a separate scripted benchmark, the standard single-file Q4_K_M with vision enabled averaged **56.29 tokens/s** across four prompts. A request with **126,059 input tokens** decoded at **60.59 tokens/s** with a reused prefix.
 
-[Server preset](configs/models.ini) · [Settings explained](#llamacpp-settings-explained) · [All 10 runs](benchmarks/results.md) · [Raw timings](benchmarks/raw-results.jsonl) · [Community post draft](POST.md)
+[Server preset](configs/models.ini) · [Settings explained](#llamacpp-settings-explained) · [All 10 runs](benchmarks/results.md) · [Raw timings](benchmarks/raw-results.jsonl)
 
 ## Test machine
 

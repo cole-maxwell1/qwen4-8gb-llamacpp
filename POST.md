@@ -2,13 +2,13 @@
 
 [OpenCode](https://opencode.ai/) is my coding harness of choice right now. It sends coding tasks to a large language model (LLM), uses tools to read files, apply edits, or run tests, and feeds the results back to the model. One thing I love about OpenCode is that I can swap in almost any LLM and keep the same MCP tools, skills, and permissions for CLI commands. [Here's my config](https://raw.githubusercontent.com/cole-maxwell1/dotfiles/refs/heads/main/.config/opencode/opencode.jsonc).
 
-Lately, I've been running Qwen4 locally. I compiled [llama.cpp](https://github.com/ggml-org/llama.cpp) for Windows and set up the server as a Windows service. That's the real “open AI” in my book. With the context window set to 128K, I'm seeing **49–57 tok/s** while Qwen4 generates responses in OpenCode. I'm impressed that an 8 GB card can do that!
+Lately, I've been running Qwen4 locally. I compiled [llama.cpp](https://github.com/ggml-org/llama.cpp) for Windows and set up the server as a Windows service. That's the real “open AI” in my opinion. With the context window set to 128K, I'm seeing **49–57 tok/s** while Qwen4 generates responses in OpenCode. I'm impressed that my gaming system with an 8 GB card can do that!
 
-For my everyday coding tasks, I've found `Qwen4-35B-A3B` comparable to frontier models like GPT-5.6 Sol and GPT-6 Astra. Where I still run into trouble is on complex tasks that span many large files. The 128K window I've configured can fill up quickly. Even so, this feels like a major leap forward for those of us who self-host LLMs.
+For my everyday coding tasks, I've found `Qwen4-35B-A3B` comparable to frontier models like GPT-5.6 Sol and GPT-6 Astra. Where I still run into trouble is on complex tasks that span many large files. The 128K window I've configured can fill up quickly in these scenarios. Even so, this feels like a major leap forward for those of us who self-host LLMs. For me, this is the first local model that will be usable for getting real work done.
 
 If you want to try it, the [OpenCode provider example](https://github.com/cole-maxwell1/qwen4-8gb-llamacpp#using-qwen4-with-opencode) points to the launcher's OpenAI-compatible endpoint at `http://127.0.0.1:18080/v1`. Pick `local/qwen4-35b-a3b` in `/models`.
 
-**My setup**
+**My harware**
 
 | Component | Configuration |
 |---|---|
@@ -35,11 +35,9 @@ The part that surprised me was how well generation held up when I filled most of
 
 **How long did the last request actually take?** 77.4 seconds. The server reused 97,847 tokens from the previous request, spent 73.1 seconds processing 28,212 new input tokens, and generated the answer in 4.21 seconds. On a separate 4,209-token prompt with no cached input, the server processed 372.6 input tokens per second.
 
-**How a 33.60 GiB model runs on an 8 GiB GPU**
+# How a 33.60 GiB model runs on an 8 GiB GPU
 
-**Qwen4 picks which experts to use. llama.cpp picks which ones to keep on the GPU.**
-
-An expert is a small neural network inside a mixture-of-experts (MoE) layer. For each token, a learned router in each of Qwen4's 40 layers scores that layer's 256 experts based on the token and its context. It selects the top eight. A separate [shared expert](https://github.com/ggml-org/llama.cpp/blob/cbb75a96b7249f211300db455ea02178a7859c14/src/models/qwen4exp.cpp#L1524-L1559) also runs for every token.
+Qwen4 is a mixture-of-experts (MoE) LLM. An expert is a small neural network inside a MoE layer. Qwen4 picks which experts to use. llama.cpp picks which ones to keep on the GPU. For each token, a learned router in each of Qwen4's 40 layers scores that layer's 256 experts based on the token and its context. It selects the top eight. A separate [shared expert](https://github.com/ggml-org/llama.cpp/blob/cbb75a96b7249f211300db455ea02178a7859c14/src/models/qwen4exp.cpp#L1524-L1559) also runs for every token.
 
 My setup keeps the routed experts in system RAM and reserves 2,304 MiB of VRAM for copies of their weights. As Qwen4 generates text, [llama.cpp tracks how often and how recently each expert was used](https://github.com/ggml-org/llama.cpp/blob/cbb75a96b7249f211300db455ea02178a7859c14/src/llama-moe-cache.cpp#L48-L55). For example, if the router keeps picking the same expert, it's more likely to stay on the GPU. If the router stops picking it, those earlier uses gradually count for less, making it easier to replace.
 
